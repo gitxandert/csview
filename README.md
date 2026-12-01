@@ -200,6 +200,8 @@ csview also has a command mode, accessed through ':' :
     - `sh s {column} {direction}` | `sheet sortby {column} {direction}`
         - reindexes all columns according to the sorted column's indices
         - direction arguments are the same as for `col sort`
+        - column can be a comma-delimited list (e.g. `sh s A,C,B`): each column only orders rows that tie on the columns before it
+        - direction can be a single direction for every column, or a comma-delimited list matched to the columns in order (e.g. `sh s A,C n,r`); missing ones default to `a`
     - `sh sf {column}` | `sheet siftby {column}`
         - sifts sheet according to unique values in the indicated column
     - `sh rv` | `sh revert`

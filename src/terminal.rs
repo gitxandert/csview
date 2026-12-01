@@ -50,7 +50,7 @@ pub enum InputMode {
     Command,    // input is processed as commands
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Clone, Copy)]
 enum Sort {
     AscAlph,
     DescAlph,
@@ -2329,30 +2329,43 @@ impl WinInfo {
                                 CmdErr::MissingName(tok),
                                 self.height
                             ),
-                    Some(col) => {
-                        let s_dir = match tokens.get(3) {
-                            None => Sort::AscAlph,
-                            Some(dir) => {
-                                match *dir {
-                                    "a" => Sort::AscAlph,
-                                    "r" | "ar" => Sort::DescAlph,
-                                    "n" => Sort::AscNum,
-                                    "nr" => Sort::DescNum,
-                                    _ => {
-                                        cmd_err::print(
-                                            CmdErr::InvalidArg(dir), 
-                                            self.height
-                                        );
-                                        return;
-                                    }
-                                }
-                            }
+                    Some(cols) => {
+                        let cols = Self::split_list(cols);
+                        // one direction applies to every column;
+                        // a list gives each column its own, defaulting to 'a'
+                        let dirs = match tokens.get(3) {
+                            None => vec![""],
+                            Some(dirs) => Self::split_list(dirs),
                         };
-                        self.sort_by(
-                            csvs.get_cells(), 
-                            &col, 
-                            s_dir
-                        );
+                        if dirs.len() > 1 && dirs.len() > cols.len() {
+                            cmd_err::print(
+                                CmdErr::TooManyArgs(tokens[3]),
+                                self.height
+                            );
+                            return;
+                        }
+                        let mut keys = Vec::with_capacity(cols.len());
+                        for (i, col) in cols.into_iter().enumerate() {
+                            let dir = match dirs.len() {
+                                1 => dirs[0],
+                                _ => dirs.get(i).copied().unwrap_or(""),
+                            };
+                            let s_dir = match dir {
+                                "" | "a" => Sort::AscAlph,
+                                "r" | "ar" => Sort::DescAlph,
+                                "n" => Sort::AscNum,
+                                "nr" => Sort::DescNum,
+                                _ => {
+                                    cmd_err::print(
+                                        CmdErr::InvalidArg(dir),
+                                        self.height
+                                    );
+                                    return;
+                                }
+                            };
+                            keys.push((col, s_dir));
+                        }
+                        self.sort_by(csvs.get_cells(), &keys);
                     }
                 }
             }
@@ -4206,36 +4219,59 @@ impl WinInfo {
 
     // sheet functions
     //
-    fn sort_by(&mut self, cells: &mut Cells, col_name: &str, sort_dir: Sort) {
-        match cells.get_col_idx(col_name) {
-            Err(e) => {
-                cmd_err::print(
-                    e, self.height
-                );
-                return;
-            }
-            Ok(col_idx) => {
-                cells.w_cell().is_focused = false;
-                let old_indices = cells.columns[col_idx].indices.clone();
-                {
-                    let mut col = &mut cells.columns[col_idx];
-                    Self::sort_indices(&mut col, sort_dir);
+    // split a comma-delimited list, leaving commas inside quoted names alone
+    fn split_list(list: &str) -> Vec<&str> {
+        let mut parts = Vec::new();
+        let mut start = 0;
+        let mut quote = None;
+        for (i, c) in list.char_indices() {
+            match (c, quote) {
+                ('\'' | '"', None) => quote = Some(c),
+                (c, Some(q)) if c == q => quote = None,
+                (',', None) => {
+                    parts.push(&list[start..i]);
+                    start = i + 1;
                 }
-
-                // columns can differ in how their cells are laid out
-                // (e.g. one column was reverted after a filter),
-                // so apply the sorted row order rather than copying indices
-                let order = Self::row_order(&old_indices, &cells.columns[col_idx].indices);
-                for i in (0..cells.columns.len()).filter(|&i| i != col_idx) {
-                    Self::reorder_rows(&mut cells.columns[i], &order);
-                }
-                cells.written = true;
-                cells.set_w_cell(self.w_pointer, self.h_pointer);
-                self.draw_screen(cells);
-                self.draw_focused_content();
-                self.flush();
+                _ => {}
             }
         }
+        parts.push(&list[start..]);
+        parts
+    }
+
+    // sorts by the first column, then rows that tie on it by the second, and so on
+    fn sort_by(&mut self, cells: &mut Cells, keys: &[(&str, Sort)]) {
+        let mut sorts = Vec::with_capacity(keys.len());
+        for &(col_name, sort_dir) in keys {
+            match cells.get_col_idx(col_name) {
+                Err(e) => {
+                    cmd_err::print(e, self.height);
+                    return;
+                }
+                Ok(col_idx) => sorts.push((col_idx, sort_dir)),
+            }
+        }
+
+        cells.w_cell().is_focused = false;
+        // sorts are stable, so sorting by the last column first and the
+        // first column last leaves each column ordered within the ones before it
+        for &(col_idx, sort_dir) in sorts.iter().rev() {
+            let old_indices = cells.columns[col_idx].indices.clone();
+            Self::sort_indices(&mut cells.columns[col_idx], sort_dir);
+
+            // columns can differ in how their cells are laid out
+            // (e.g. one column was reverted after a filter),
+            // so apply the sorted row order rather than copying indices
+            let order = Self::row_order(&old_indices, &cells.columns[col_idx].indices);
+            for i in (0..cells.columns.len()).filter(|&i| i != col_idx) {
+                Self::reorder_rows(&mut cells.columns[i], &order);
+            }
+        }
+        cells.written = true;
+        cells.set_w_cell(self.w_pointer, self.h_pointer);
+        self.draw_screen(cells);
+        self.draw_focused_content();
+        self.flush();
     }
 
     // for each display row after reordering a column,
@@ -5625,13 +5661,43 @@ mod tests {
         cells.columns[1].revert();
         let mut win = win_for(&mut cells);
 
-        win.sort_by(&mut cells, "A", Sort::AscAlph);
+        win.sort_by(&mut cells, &[("A", Sort::AscAlph)]);
 
         for col in &cells.columns {
             assert!(col.indices.iter().all(|&idx| idx < col.cells.len()));
         }
         assert_eq!(cells.columns[0].view_cell(0), "a");
         assert_eq!(cells.columns[0].view_cell(1), "z");
+    }
+
+    #[test]
+    fn sheet_sort_by_several_columns_sorts_within_ties() {
+        let mut cells = cells_with_rows(
+            "multi.csv",
+            vec!["A", "B", "C"],
+            vec![
+                vec!["y", "2", "p"],
+                vec!["x", "10", "q"],
+                vec!["y", "1", "r"],
+                vec!["x", "2", "s"],
+                vec!["x", "2", "t"],
+            ],
+        );
+        let mut win = win_for(&mut cells);
+
+        win.sort_by(&mut cells, &[("A", Sort::AscAlph), ("B", Sort::DescNum)]);
+
+        assert_eq!(column_values(&cells, 0), vec!["x", "x", "x", "y", "y"]);
+        assert_eq!(column_values(&cells, 1), vec!["10", "2", "2", "2", "1"]);
+        // rows that tie on every key keep their order
+        assert_eq!(column_values(&cells, 2), vec!["q", "s", "t", "p", "r"]);
+    }
+
+    #[test]
+    fn split_list_keeps_commas_in_quoted_names() {
+        assert_eq!(WinInfo::split_list("A,B"), vec!["A", "B"]);
+        assert_eq!(WinInfo::split_list("'a,b',C"), vec!["'a,b'", "C"]);
+        assert_eq!(WinInfo::split_list("n,"), vec!["n", ""]);
     }
 
     #[test]
