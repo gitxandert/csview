@@ -5644,6 +5644,23 @@ mod tests {
     }
 
     #[test]
+    fn text_scroll_stops_at_widened_column_width_for_new_cells() {
+        use crate::input::process_input;
+        let mut cells = cells_with_rows("s.csv", vec!["a"], vec![vec!["one"]]);
+        cells.set_column_width(20);
+        // 25 chars in a 20-wide column: only 5 to scroll, not 13
+        cells.push_to_col(0, Cell::new(&"x".repeat(25)));
+        cells.set_w_cell(0, 1);
+        let mut csvs = Csvs::new(vec![Context::new(0, cells)]);
+        let mut win = win_for(csvs.get_cells());
+        win.h_pointer = 1;
+        for _ in 0..20 {
+            process_input(&[27, 91, 49, 59, 51, 67], &mut win, &mut csvs); // alt + right
+        }
+        assert_eq!(csvs.get_cells().w_cell().text_offset, 5);
+    }
+
+    #[test]
     fn paste_longer_than_window_keeps_cursor_in_sync() {
         let mut win = command_win();
         win.cursor.limit = 10;

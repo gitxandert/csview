@@ -175,9 +175,10 @@ impl Cell {
         self.is_focused = focused;
     }
 
-    // directly set it
-    pub fn set_text_offset(&mut self, val: usize) {
-        self.text_offset = val.min(self.len().saturating_sub(self.width));
+    // directly set it; width is the column's, since the cell's own
+    // can predate a resize
+    pub fn set_text_offset(&mut self, val: usize, width: usize) {
+        self.text_offset = val.min(self.len().saturating_sub(width));
     }
 
     pub fn set_width(&mut self, w: usize) {

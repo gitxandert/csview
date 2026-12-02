@@ -165,9 +165,10 @@ pub fn process_input(
                                 match w_info.scroll_mode {
                                     ScrollMode::Text => {
                                         let cells = csvs.get_cells();
+                                        let width = cells.columns[cells.w_cell.0].width;
                                         let w_cell = cells.w_cell();
                                         w_cell.set_text_offset(
-                                            w_cell.text_offset + 1
+                                            w_cell.text_offset + 1, width
                                         );
                                         w_info.changed = WinChange::Cell;
                                     }
@@ -198,9 +199,10 @@ pub fn process_input(
                                 match w_info.scroll_mode {
                                     ScrollMode::Text => {
                                         let cells = csvs.get_cells();
+                                        let width = cells.columns[cells.w_cell.0].width;
                                         let w_cell = cells.w_cell();
                                         w_cell.set_text_offset(
-                                            w_cell.text_offset.saturating_sub(1)
+                                            w_cell.text_offset.saturating_sub(1), width
                                         );
                                         w_info.changed = WinChange::Cell;
                                     }
