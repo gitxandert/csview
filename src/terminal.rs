@@ -3349,11 +3349,17 @@ impl WinInfo {
         let cells = csvs.get_cells();
         cells.w_cell().is_focused = false;
         let orig = &mut cells.columns[self.w_pointer];
-        let uq_len = orig.make_unique(); 
+        let uq_len = orig.make_unique();
         // the sheet shrinks if this was its longest column
+        let prev_rows = self.num_rows;
         self.num_rows = cells.visible_rows();
+        let shrunk = self.num_rows < prev_rows;
+        if shrunk {
+            // pull the focus and scroll back into the shorter sheet
+            self.set_h_pointer(self.h_pointer);
+        }
         self.clamp_view();
-        
+
         let values = "values";
         print_bottom!(
             self,
@@ -3364,7 +3370,13 @@ impl WinInfo {
         );
         
         cells.set_w_cell(self.w_pointer, self.h_pointer);
-        self.draw_from_column(cells);
+        if shrunk {
+            // rows past the new end, and columns to the left if the
+            // view scrolled, would otherwise be left on screen
+            self.draw_screen(cells);
+        } else {
+            self.draw_from_column(cells);
+        }
         self.flush();
         cells.written = true;
     }
@@ -6008,6 +6020,32 @@ mod tests {
 
         assert_eq!(win.num_rows, 3);
         assert_eq!(column_values(csvs.get_cells(), 0), vec!["x", "x", "y"]);
+    }
+
+    #[test]
+    fn unique_from_bottom_redraws_the_shrunk_sheet() {
+        let rows = (0..12).map(|i| vec![if i % 2 == 0 { "x" } else { "y" }]).collect();
+        let cells = cells_with_rows("bottom.csv", vec!["A"], rows);
+        let mut csvs = Csvs::new(vec![Context::new(0, cells)]);
+        let mut win = win_for(csvs.get_cells());
+        win.h_page = 6;
+        win.set_h_pointer(11);
+        win.changed = WinChange::Screen;
+        win.show_workspace(&mut csvs);
+        assert!(win.h_offset > 0);
+
+        win.hold_flush = true;
+        win.show_unique_column_values(&mut csvs);
+
+        // scrolled back so the 2 values show, and every old row line is
+        // cleared rather than left as a ghost
+        assert_eq!((win.num_rows, win.h_pointer, win.h_offset), (2, 1, 0));
+        for line in 3..win.height.saturating_sub(1) {
+            assert!(win.frame.contains(&format!("\x1b[{line};1H\x1b[2K")), "line {line}");
+        }
+        let col = &csvs.get_cells().columns[0];
+        let focused = col.cells.iter().filter(|c| c.is_focused).count();
+        assert_eq!(focused, 1);
     }
 
     #[test]
