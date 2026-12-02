@@ -251,7 +251,8 @@ pub fn process_input(
                 // ctrl + w/a (write/alter)
                 [23] | [1] => {
                     let cells = csvs.get_cells();
-                    w_info.set_write_buffer_w_cell(&cells.w_cell());
+                    let width = cells.columns[cells.w_cell.0].width;
+                    w_info.set_write_buffer_w_cell(&cells.w_cell(), width);
                     w_info.set_write_mode(true);
                     w_info.changed = WinChange::Write;
                 }

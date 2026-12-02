@@ -371,7 +371,9 @@ impl WinInfo {
         self.flush();
     }
 
-    pub fn set_write_buffer_w_cell(&mut self, cell: &Cell) {
+    // width is the column's: cells made after a resize (new rows, padding)
+    // keep the default width, so the cell's own can be stale
+    pub fn set_write_buffer_w_cell(&mut self, cell: &Cell, width: usize) {
         let buf = &mut self.write_buffer;
         buf.reset();
     
@@ -381,7 +383,7 @@ impl WinInfo {
        
         buf.offset = cell.text_offset;
         buf.move_gap(buf.offset);
-        buf.window = cell.width;
+        buf.window = width;
     }
 
     pub fn set_yanked(&mut self, cell: &Cell) {
@@ -1031,16 +1033,17 @@ impl WinInfo {
             }
             let cell = col.cell(row);
             let content = &cell.content;
+            // the column's width, not the cell's, which may predate a resize
             let visible = Self::terminal_safe_window(
                 content,
                 cell.text_offset,
-                cell.width
+                width - 3
             );
             let formatted = {
                 if cell.is_focused {
                     self.set_focused(&content);
                     self.set_cursor(
-                        row.saturating_sub(self.h_offset) + 3, start + 1, cell.width
+                        row.saturating_sub(self.h_offset) + 3, start + 1, width - 3
                     );
                     format!("\x1b[7;36;47m {:<width$} \x1b[27;39;49m|",
                         visible, width = width - 3
@@ -5621,6 +5624,26 @@ mod tests {
     }
 
     #[test]
+    fn write_mode_uses_widened_column_width_for_new_cells() {
+        use crate::input::process_input;
+        let mut cells = cells_with_rows("w.csv", vec!["a"], vec![vec!["one"]]);
+        cells.set_column_width(30);
+        // a cell made after the resize (new row, padding) keeps the default width
+        cells.push_to_col(0, Cell::new("two"));
+        cells.set_w_cell(0, 1);
+        let mut csvs = Csvs::new(vec![Context::new(0, cells)]);
+        let mut win = win_for(csvs.get_cells());
+        win.h_pointer = 1;
+        win.changed = WinChange::Screen;
+        win.show_workspace(&mut csvs);
+
+        process_input(&[23], &mut win, &mut csvs); // ctrl + w
+        win.show_workspace(&mut csvs);
+        assert_eq!(win.write_buffer.window, 30);
+        assert_eq!(win.cursor.limit, 30);
+    }
+
+    #[test]
     fn paste_longer_than_window_keeps_cursor_in_sync() {
         let mut win = command_win();
         win.cursor.limit = 10;
@@ -6944,3 +6967,4 @@ pub fn install_panic_hook() {
         std::process::exit(130);
     }));
 }
+
